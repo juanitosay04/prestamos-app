@@ -35,6 +35,66 @@ export async function sendTelegramMessage(htmlText: string): Promise<boolean> {
   }
 }
 
+/**
+ * Envía un documento (PDF o imagen) al grupo de Telegram y retorna el file_id permanente
+ */
+export async function sendTelegramDocument(params: {
+  buffer: Buffer
+  fileName: string
+  mimeType: string
+  captionHtml: string
+}): Promise<{ ok: boolean; fileId?: string; messageId?: number; error?: string }> {
+  try {
+    const settings = await getTelegramSettings()
+
+    if (!settings.enabled || !settings.botToken || !settings.chatId) {
+      return { ok: false, error: "Telegram no está habilitado o configurado" }
+    }
+
+    const formData = new FormData()
+    formData.append("chat_id", settings.chatId)
+    formData.append("caption", params.captionHtml)
+    formData.append("parse_mode", "HTML")
+
+    const blob = new Blob([new Uint8Array(params.buffer)], {
+      type: params.mimeType || "application/pdf",
+    })
+    formData.append("document", blob, params.fileName || "pagare.pdf")
+
+    const url = `https://api.telegram.org/bot${settings.botToken}/sendDocument`
+    const res = await fetch(url, {
+      method: "POST",
+      body: formData,
+    })
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data?.ok) {
+      console.warn("Telegram sendDocument warning:", data)
+      return {
+        ok: false,
+        error: data?.description || "No se pudo enviar el documento a Telegram",
+      }
+    }
+
+    const fileId: string | undefined =
+      data.result?.document?.file_id ||
+      data.result?.photo?.[data.result.photo.length - 1]?.file_id
+
+    if (!fileId) {
+      return { ok: false, error: "Telegram no devolvió un file_id válido" }
+    }
+
+    return {
+      ok: true,
+      fileId,
+      messageId: data.result?.message_id,
+    }
+  } catch (error: any) {
+    console.error("Error al enviar documento a Telegram:", error)
+    return { ok: false, error: error?.message || "Error de red enviando a Telegram" }
+  }
+}
+
 const formatMoney = (cents: number) => {
   return `$${(cents / 100).toLocaleString("es-CO", { maximumFractionDigits: 0 })}`
 }

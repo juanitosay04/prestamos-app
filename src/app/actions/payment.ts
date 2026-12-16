@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache"
 import { notifyPaymentReceived, notifyBatchPayments } from "@/lib/telegram"
 import { getSession, getCurrentUserSummary } from "@/lib/session"
 import { getDaysDiffFromColombiaToday } from "@/lib/dates"
+import { archivePromissoryNoteToTelegram } from "@/lib/promissoryArchive"
 
 export async function payInstallment(installmentId: string, lateFeeInCents: number = 0, amountPaidInCents?: number) {
   try {
@@ -108,6 +109,14 @@ export async function payInstallment(installmentId: string, lateFeeInCents: numb
           isFullyPaid: remainingBalance === 0,
           performedBy: operator.label
         }).catch(err => console.error("Telegram payment notification error:", err))
+
+        // Si el préstamo se finalizó correctamente, archivar su pagaré en Telegram y liberar almacenamiento en BD
+        if (loanInfo.status === "PAID" || remainingBalance === 0) {
+          await archivePromissoryNoteToTelegram(
+            loanInfo.id,
+            "Préstamo finalizado correctamente (última cuota pagada)"
+          ).catch(err => console.error("Telegram archive promissory note error:", err))
+        }
       }
     } catch (telErr) {
       console.error("Telegram notification error in payInstallment:", telErr)
@@ -598,6 +607,12 @@ export async function confirmEarlyPayoff(loanId: string, totalAmountPaid: number
         isFullyPaid: true,
         performedBy: operator.label
       }).catch(console.error)
+
+      // Archivar pagaré del préstamo finalizado en Telegram y liberar almacenamiento en BD
+      await archivePromissoryNoteToTelegram(
+        loanId,
+        "Préstamo finalizado mediante Pago Total Anticipado"
+      ).catch(console.error)
     } catch (_) {}
 
     revalidatePath(`/prestamos/${loanId}`)

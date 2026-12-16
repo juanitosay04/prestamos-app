@@ -8,6 +8,7 @@ import { generateSecretaryCommissionExpense } from "./payment"
 import { getSecretaryCommissionSettings, getCompanyCommissionSettings } from "./settings"
 import { notifyLoanCreated, notifyLoanRefinanced, notifyLoanDefaulted, notifyPrincipalPayment, notifyLoanRevived, notifyLoanUpdated, notifyPromissoryNoteEvent } from "@/lib/telegram"
 import { getDaysDiffFromColombiaToday } from "@/lib/dates"
+import { archivePromissoryNoteToTelegram } from "@/lib/promissoryArchive"
 
 export async function getLoans(month?: number, year?: number) {
   try {
@@ -720,6 +721,14 @@ export async function registerPrincipalPayment(
           isFullyPaid: loanData.status === "PAID" || remainingP === 0,
           performedBy: operator.label
         }).catch(err => console.error("Telegram principal payment notification error:", err))
+
+        // Si el abono a capital liquidó totalmente el préstamo, archivar el pagaré en Telegram y liberar BD
+        if (loanData.status === "PAID" || remainingP === 0) {
+          await archivePromissoryNoteToTelegram(
+            loanId,
+            "Préstamo liquidado al 100% con Abono a Capital"
+          ).catch(err => console.error("Telegram archive promissory note error:", err))
+        }
       }
     } catch (telErr) {
       console.error("Telegram error:", telErr)

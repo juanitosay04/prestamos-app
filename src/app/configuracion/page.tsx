@@ -1,7 +1,7 @@
 import { SidebarServer as Sidebar } from "@/components/layout/SidebarServer"
 import { Header } from "@/components/layout/Header"
 import { getUsers, deleteUser } from "@/app/actions/user"
-import { getTelegramSettings, getSecretaryCommissionSettings, getCompanyCommissionSettings } from "@/app/actions/settings"
+import { getTelegramSettings, getSecretaryCommissionSettings, getCompanyCommissionSettings, getPaidNotesArchiveStats } from "@/app/actions/settings"
 import { Trash2, Shield, User as UserIcon, CheckCircle2 } from "lucide-react"
 import { NewUserButton } from "./NewUserButton"
 import { EditUserButton } from "./EditUserButton"
@@ -13,6 +13,7 @@ export default async function ConfiguracionPage() {
   const telegramSettings = await getTelegramSettings()
   const secretaryCommissionSettings = await getSecretaryCommissionSettings()
   const companyCommissionSettings = await getCompanyCommissionSettings()
+  const archiveStats = await getPaidNotesArchiveStats()
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#090D16]">
@@ -141,7 +142,7 @@ export default async function ConfiguracionPage() {
             </div>
 
             {/* Configuración de Notificaciones en Telegram */}
-            <TelegramSettings initialSettings={telegramSettings} />
+            <TelegramSettings initialSettings={telegramSettings} initialArchiveStats={archiveStats} />
 
           </div>
         </main>

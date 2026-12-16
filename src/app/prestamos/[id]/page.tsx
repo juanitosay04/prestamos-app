@@ -557,6 +557,7 @@ export default async function LoanDetailsPage({ params }: { params: Promise<{ id
               }
               promissoryNoteName={loan.promissoryNoteName}
               promissoryNoteUploadedAt={loan.promissoryNoteUploadedAt}
+              isArchivedInTelegram={Boolean(loan.promissoryNoteUrl?.startsWith("telegram:"))}
               clientName={`${loan.client.firstName} ${loan.client.lastName}`}
               idDocument={loan.client.idDocument}
             />

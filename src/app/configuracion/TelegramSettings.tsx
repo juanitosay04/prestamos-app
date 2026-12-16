@@ -1,28 +1,58 @@
 "use client"
 
 import { useState } from "react"
-import { Send, CheckCircle2, Loader2, Bot, HelpCircle, Search, Sparkles, Mic, ShieldAlert, Zap } from "lucide-react"
+import { Send, CheckCircle2, Loader2, Bot, HelpCircle, Search, Sparkles, Mic, ShieldAlert, Zap, Archive } from "lucide-react"
 import {
   saveTelegramSettings,
   testTelegramConnection,
   detectTelegramChatId,
   activateRodolfoWebhook,
+  archiveAllPaidPromissoryNotes,
+  getPaidNotesArchiveStats,
+  PaidNotesArchiveStats,
   TelegramSettingsData
 } from "@/app/actions/settings"
 import toast from "react-hot-toast"
 
-export function TelegramSettings({ initialSettings }: { initialSettings: TelegramSettingsData }) {
+export function TelegramSettings({
+  initialSettings,
+  initialArchiveStats
+}: {
+  initialSettings: TelegramSettingsData
+  initialArchiveStats?: PaidNotesArchiveStats
+}) {
   const [form, setForm] = useState<TelegramSettingsData>(initialSettings)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [detecting, setDetecting] = useState(false)
   const [activatingWebhook, setActivatingWebhook] = useState(false)
+  const [archivingNotes, setArchivingNotes] = useState(false)
+  const [archiveStats, setArchiveStats] = useState<PaidNotesArchiveStats>(
+    initialArchiveStats || { pendingCount: 0, pendingMb: 0, archivedCount: 0 }
+  )
   const [webhookStatus, setWebhookStatus] = useState<{
     active: boolean
     canListenAllMessages: boolean
     webhookUrl?: string
   } | null>(null)
   const [showHelp, setShowHelp] = useState(false)
+
+  const handleArchivePaidNotes = async () => {
+    if (!form.botToken || !form.chatId) {
+      toast.error("Configura el Bot Token y el Chat ID primero")
+      return
+    }
+    setArchivingNotes(true)
+    const res = await archiveAllPaidPromissoryNotes()
+    if (res.success) {
+      toast.success(res.message || "Pagarés archivados correctamente en Telegram")
+      const freshStats = await getPaidNotesArchiveStats()
+      setArchiveStats(freshStats)
+    } else {
+      toast.error(res.error || "No se pudieron archivar los pagarés")
+    }
+    setArchivingNotes(false)
+  }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -308,6 +338,38 @@ export function TelegramSettings({ initialSettings }: { initialSettings: Telegra
               </div>
             </label>
           </div>
+        </div>
+
+        <div className="bg-sky-500/5 border border-sky-500/20 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h4 className="text-xs font-bold text-sky-300 flex items-center gap-2">
+              <Archive className="h-4 w-4 text-sky-400" />
+              Archivo Automático de Pagarés Finalizados en Telegram (Ahorro de Espacio)
+            </h4>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Cuando un préstamo se liquida al 100%, Rodolfo envía automáticamente el PDF del pagaré al grupo de Telegram y borra el archivo pesado de la base de datos (sigues pudiendo verlo y descargarlo desde el préstamo).
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-mono">
+              <span className="text-sky-300">
+                Archivados en Telegram: <strong>{archiveStats.archivedCount}</strong>
+              </span>
+              <span className="text-slate-600">•</span>
+              <span className={archiveStats.pendingCount > 0 ? "text-amber-300" : "text-emerald-400"}>
+                Finalizados pendientes por archivar: <strong>{archiveStats.pendingCount}</strong>
+                {archiveStats.pendingCount > 0 ? ` (${archiveStats.pendingMb} MB en BD)` : " (Base de datos optimizada)"}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleArchivePaidNotes}
+            disabled={archivingNotes || archiveStats.pendingCount === 0 || !form.botToken || !form.chatId}
+            className="px-4 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center gap-2 transition-colors disabled:opacity-40 whitespace-nowrap self-start sm:self-center"
+          >
+            {archivingNotes ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
+            {archivingNotes ? "Archivando en Telegram..." : `Archivar Finalizados (${archiveStats.pendingCount})`}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-white/5">

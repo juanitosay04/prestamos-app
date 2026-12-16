@@ -23,6 +23,7 @@ interface PromissoryNoteCardProps {
   promissoryNoteUrl: string | null
   promissoryNoteName: string | null
   promissoryNoteUploadedAt: Date | string | null
+  isArchivedInTelegram?: boolean
   clientName: string
   idDocument: string
 }
@@ -35,6 +36,7 @@ export function PromissoryNoteCard({
   promissoryNoteUrl,
   promissoryNoteName,
   promissoryNoteUploadedAt,
+  isArchivedInTelegram = false,
   clientName,
   idDocument,
 }: PromissoryNoteCardProps) {
@@ -42,6 +44,7 @@ export function PromissoryNoteCard({
   const [noteUrl, setNoteUrl] = useState<string | null>(promissoryNoteUrl)
   const [noteName, setNoteName] = useState<string | null>(promissoryNoteName)
   const [noteUploadedAt, setNoteUploadedAt] = useState<Date | string | null>(promissoryNoteUploadedAt)
+  const [archivedInTelegram, setArchivedInTelegram] = useState<boolean>(isArchivedInTelegram)
   const [loading, setLoading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const [isPreviewOpen, setIsPreviewOpen] = useState(false)
@@ -58,7 +61,8 @@ export function PromissoryNoteCard({
     setNoteUrl(promissoryNoteUrl)
     setNoteName(promissoryNoteName)
     setNoteUploadedAt(promissoryNoteUploadedAt)
-  }, [promissoryNoteUrl, promissoryNoteName, promissoryNoteUploadedAt])
+    setArchivedInTelegram(isArchivedInTelegram)
+  }, [promissoryNoteUrl, promissoryNoteName, promissoryNoteUploadedAt, isArchivedInTelegram])
 
   // Manejo de tecla Escape y bloqueo de scroll cuando los modales están abiertos
   useEffect(() => {
@@ -202,8 +206,13 @@ export function PromissoryNoteCard({
       setNoteUrl(responseData?.url || `/api/loans/${loanId}/promissory-note?v=${Date.now()}`)
       setNoteName(responseData?.fileName || file.name)
       setNoteUploadedAt(responseData?.uploadedAt || new Date().toISOString())
+      setArchivedInTelegram(Boolean(responseData?.archivedInTelegram))
 
-      toast.success("¡Pagaré firmado cargado y custodiado con éxito!")
+      toast.success(
+        responseData?.archivedInTelegram
+          ? "¡Pagaré archivado directamente en Telegram (sin ocupar espacio en la página)!"
+          : "¡Pagaré firmado cargado y custodiado con éxito!"
+      )
       router.refresh()
     } catch (err: any) {
       console.error("Upload error:", err)
@@ -274,12 +283,18 @@ export function PromissoryNoteCard({
               <FileText className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <h3 className="text-sm font-bold text-white flex flex-wrap items-center gap-2">
                 Pagaré & Documento Legal
                 {noteUrl && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 inline-flex items-center gap-1">
-                    <ShieldCheck className="h-3 w-3" /> Firmado & Custodiado
-                  </span>
+                  archivedInTelegram ? (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 inline-flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3" /> Archivado en Telegram (0 KB en BD)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 inline-flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3" /> Firmado & Custodiado
+                    </span>
+                  )
                 )}
               </h3>
               <p className="text-xs text-muted-foreground">

@@ -3,6 +3,12 @@ import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { getSession, getCurrentUserSummary } from "@/lib/session"
 import { notifyPromissoryNoteEvent } from "@/lib/telegram"
+import {
+  archivePromissoryNoteToTelegram,
+  downloadArchivedPromissoryNote,
+  extractTelegramFileId,
+  isTelegramArchivedUrl,
+} from "@/lib/promissoryArchive"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
@@ -53,19 +59,35 @@ export async function GET(
 
     const dataUrl = loan.promissoryNoteUrl
     let mimeType = inferMimeType(loan.promissoryNoteName || "pagare.pdf")
-    let base64Data = dataUrl
+    let buffer: Buffer
 
-    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
-    if (match) {
-      mimeType = match[1] || mimeType
-      base64Data = match[2]
+    if (isTelegramArchivedUrl(dataUrl)) {
+      const fileId = extractTelegramFileId(dataUrl)
+      if (!fileId) {
+        return NextResponse.json({ error: "Referencia de Telegram inválida" }, { status: 404 })
+      }
+      const downloaded = await downloadArchivedPromissoryNote(fileId)
+      if (!downloaded) {
+        return NextResponse.json(
+          { error: "No se pudo recuperar el pagaré desde Telegram. Búscalo directamente en el grupo." },
+          { status: 502 }
+        )
+      }
+      buffer = downloaded.buffer
+      mimeType = inferMimeType(loan.promissoryNoteName || downloaded.filePath)
+    } else {
+      let base64Data = dataUrl
+      const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+      if (match) {
+        mimeType = match[1] || mimeType
+        base64Data = match[2]
+      }
+      buffer = Buffer.from(base64Data, "base64")
     }
-
-    const buffer = Buffer.from(base64Data, "base64")
     const download = req.nextUrl.searchParams.get("download") === "1"
     const safeFileName = (loan.promissoryNoteName || `pagare_${loanId.slice(-6)}.pdf`).replace(/[^\w.\-\s()]/g, "_")
 
-    return new NextResponse(buffer, {
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         "Content-Type": mimeType,
@@ -218,18 +240,28 @@ export async function POST(
       console.error("AuditLog warning on uploadPromissoryNote:", auditErr)
     }
 
-    // Notificar en Telegram (Rodolfo)
-    try {
-      const operator = await getCurrentUserSummary()
-      await notifyPromissoryNoteEvent({
+    // Si el préstamo ya está finalizado (PAID), archivarlo inmediatamente en Telegram y liberar espacio en BD
+    let archivedInTelegram = false
+    if (existingLoan.status === "PAID") {
+      const archiveRes = await archivePromissoryNoteToTelegram(
         loanId,
-        clientName: `${existingLoan.client.firstName} ${existingLoan.client.lastName}`,
-        action: "UPLOADED",
-        fileName: finalFileName,
-        performedBy: operator.label,
-      })
-    } catch (tgErr) {
-      console.error("Telegram notify warning on uploadPromissoryNote:", tgErr)
+        "Pagaré cargado en préstamo ya finalizado"
+      )
+      archivedInTelegram = archiveRes.archived
+    } else {
+      // Notificar en Telegram (Rodolfo) para préstamos activos
+      try {
+        const operator = await getCurrentUserSummary()
+        await notifyPromissoryNoteEvent({
+          loanId,
+          clientName: `${existingLoan.client.firstName} ${existingLoan.client.lastName}`,
+          action: "UPLOADED",
+          fileName: finalFileName,
+          performedBy: operator.label,
+        })
+      } catch (tgErr) {
+        console.error("Telegram notify warning on uploadPromissoryNote:", tgErr)
+      }
     }
 
     revalidatePath(`/prestamos/${loanId}`)
@@ -239,6 +271,7 @@ export async function POST(
       success: true,
       fileName: finalFileName,
       uploadedAt: uploadedAt.toISOString(),
+      archivedInTelegram,
       url: `/api/loans/${loanId}/promissory-note?v=${uploadedAt.getTime()}`,
     })
   } catch (error: any) {

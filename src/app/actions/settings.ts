@@ -391,3 +391,112 @@ export async function detectTelegramChatId(botToken: string) {
     return { success: false, error: error.message || "Error al conectar con Telegram" }
   }
 }
+
+export interface PaidNotesArchiveStats {
+  pendingCount: number
+  pendingMb: number
+  archivedCount: number
+}
+
+export async function getPaidNotesArchiveStats(): Promise<PaidNotesArchiveStats> {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ pending_count: number; pending_bytes: bigint; archived_count: number }>>`
+      SELECT
+        COUNT(*) FILTER (
+          WHERE "status" = 'PAID'
+            AND "deletedAt" IS NULL
+            AND "promissoryNoteUrl" IS NOT NULL
+            AND "promissoryNoteUrl" NOT LIKE 'telegram:%'
+        )::int AS pending_count,
+        COALESCE(SUM(OCTET_LENGTH("promissoryNoteUrl")) FILTER (
+          WHERE "status" = 'PAID'
+            AND "deletedAt" IS NULL
+            AND "promissoryNoteUrl" IS NOT NULL
+            AND "promissoryNoteUrl" NOT LIKE 'telegram:%'
+        ), 0)::bigint AS pending_bytes,
+        COUNT(*) FILTER (
+          WHERE "deletedAt" IS NULL
+            AND "promissoryNoteUrl" LIKE 'telegram:%'
+        )::int AS archived_count
+      FROM "Loan"
+    `
+    const row = rows[0]
+    const pendingBytes = Number(row?.pending_bytes || 0)
+    return {
+      pendingCount: Number(row?.pending_count || 0),
+      pendingMb: Number((pendingBytes / (1024 * 1024)).toFixed(2)),
+      archivedCount: Number(row?.archived_count || 0),
+    }
+  } catch (error) {
+    console.error("Error getting paid promissory notes archive stats:", error)
+    return { pendingCount: 0, pendingMb: 0, archivedCount: 0 }
+  }
+}
+
+export async function archiveAllPaidPromissoryNotes() {
+  try {
+    const session = await getSession()
+    if (!session || session.role !== "ADMIN") {
+      return { success: false, error: "Solo los administradores pueden ejecutar el archivado masivo" }
+    }
+
+    const { archivePromissoryNoteToTelegram } = await import("@/lib/promissoryArchive")
+
+    const loansToArchive = await prisma.loan.findMany({
+      where: {
+        status: "PAID",
+        deletedAt: null,
+        promissoryNoteUrl: { not: null },
+        NOT: {
+          promissoryNoteUrl: { startsWith: "telegram:" },
+        },
+      },
+      select: { id: true },
+    })
+
+    if (loansToArchive.length === 0) {
+      return {
+        success: true,
+        archivedCount: 0,
+        failedCount: 0,
+        freedMb: 0,
+        message: "Todos los pagarés de préstamos finalizados ya están archivados en Telegram.",
+      }
+    }
+
+    let archivedCount = 0
+    let failedCount = 0
+    let freedBytes = 0
+
+    for (const loan of loansToArchive) {
+      const res = await archivePromissoryNoteToTelegram(
+        loan.id,
+        "Archivado histórico de préstamo finalizado"
+      )
+      if (res.archived) {
+        archivedCount++
+        freedBytes += res.freedBytes || 0
+      } else if (!res.skipped) {
+        failedCount++
+      }
+    }
+
+    revalidatePath("/configuracion")
+    revalidatePath("/prestamos")
+
+    const freedMb = Number((freedBytes / (1024 * 1024)).toFixed(2))
+    return {
+      success: archivedCount > 0 || failedCount === 0,
+      archivedCount,
+      failedCount,
+      freedMb,
+      message:
+        failedCount > 0
+          ? `Se archivaron ${archivedCount} pagaré(s) (${freedMb} MB liberados), pero ${failedCount} fallaron al enviarse a Telegram.`
+          : `Se archivaron ${archivedCount} pagaré(s) en Telegram y se liberaron ${freedMb} MB de la base de datos.`,
+    }
+  } catch (error: any) {
+    console.error("Error in archiveAllPaidPromissoryNotes:", error)
+    return { success: false, error: error?.message || "Error al archivar pagarés en Telegram" }
+  }
+}
