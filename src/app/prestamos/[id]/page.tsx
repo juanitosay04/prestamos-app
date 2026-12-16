@@ -550,7 +550,11 @@ export default async function LoanDetailsPage({ params }: { params: Promise<{ id
             {/* Custodia y Gestión del Pagaré Firmado */}
             <PromissoryNoteCard
               loanId={loan.id}
-              promissoryNoteUrl={loan.promissoryNoteUrl}
+              promissoryNoteUrl={
+                loan.promissoryNoteUrl
+                  ? `/api/loans/${loan.id}/promissory-note${loan.promissoryNoteUploadedAt ? `?v=${new Date(loan.promissoryNoteUploadedAt).getTime()}` : ""}`
+                  : null
+              }
               promissoryNoteName={loan.promissoryNoteName}
               promissoryNoteUploadedAt={loan.promissoryNoteUploadedAt}
               clientName={`${loan.client.firstName} ${loan.client.lastName}`}

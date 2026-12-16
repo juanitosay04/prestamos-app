@@ -23,10 +23,35 @@ export async function getLoans(month?: number, year?: number) {
       }
     }
 
-    return await prisma.loan.findMany({
+    const loans = await prisma.loan.findMany({
       where: { deletedAt: null, ...dateFilter },
       orderBy: { createdAt: "desc" },
-      include: {
+      select: {
+        id: true,
+        clientId: true,
+        principalAmount: true,
+        interestRate: true,
+        interestType: true,
+        interestAmount: true,
+        secretaryCommission: true,
+        secretaryCommissionType: true,
+        companyCommission: true,
+        companyCommissionType: true,
+        upfrontFee: true,
+        startDate: true,
+        endDate: true,
+        numberOfInstallments: true,
+        installmentAmount: true,
+        autoLateFee: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        deletedAt: true,
+        defaultedAt: true,
+        referredByInvestorId: true,
+        refinancedFromId: true,
+        promissoryNoteName: true,
+        promissoryNoteUploadedAt: true,
         client: true,
         installments: {
           orderBy: { installmentNumber: "asc" }
@@ -38,6 +63,11 @@ export async function getLoans(month?: number, year?: number) {
         }
       }
     })
+
+    return loans.map(l => ({
+      ...l,
+      promissoryNoteUrl: l.promissoryNoteName || l.promissoryNoteUploadedAt ? "EXISTS" : null
+    }))
   } catch (error) {
     console.error("Error fetching loans:", error)
     return []
@@ -916,15 +946,19 @@ export async function uploadPromissoryNote(loanId: string, fileDataUrl: string, 
       include: { client: true }
     })
 
-    await prisma.auditLog.create({
-      data: {
-        userId: session.userId,
-        action: "UPLOAD_PROMISSORY_NOTE",
-        entityType: "Loan",
-        entityId: loanId,
-        details: JSON.stringify({ fileName, client: `${updatedLoan.client.firstName} ${updatedLoan.client.lastName}` })
-      }
-    })
+    try {
+      await prisma.auditLog.create({
+        data: {
+          userId: session.userId,
+          action: "UPLOAD_PROMISSORY_NOTE",
+          entityType: "Loan",
+          entityId: loanId,
+          details: JSON.stringify({ fileName, client: `${updatedLoan.client.firstName} ${updatedLoan.client.lastName}` })
+        }
+      })
+    } catch (auditErr) {
+      console.error("AuditLog warning on uploadPromissoryNote:", auditErr)
+    }
 
     const operator = await getCurrentUserSummary()
     await notifyPromissoryNoteEvent({
@@ -961,15 +995,19 @@ export async function deletePromissoryNote(loanId: string) {
       include: { client: true }
     })
 
-    await prisma.auditLog.create({
-      data: {
-        userId: session.userId,
-        action: "DELETE_PROMISSORY_NOTE",
-        entityType: "Loan",
-        entityId: loanId,
-        details: JSON.stringify({ loanId })
-      }
-    })
+    try {
+      await prisma.auditLog.create({
+        data: {
+          userId: session.userId,
+          action: "DELETE_PROMISSORY_NOTE",
+          entityType: "Loan",
+          entityId: loanId,
+          details: JSON.stringify({ loanId })
+        }
+      })
+    } catch (auditErr) {
+      console.error("AuditLog warning on deletePromissoryNote:", auditErr)
+    }
 
     const operator = await getCurrentUserSummary()
     await notifyPromissoryNoteEvent({
