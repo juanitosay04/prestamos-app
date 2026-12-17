@@ -9,6 +9,7 @@ import { getSecretaryCommissionSettings, getCompanyCommissionSettings } from "./
 import { notifyLoanCreated, notifyLoanRefinanced, notifyLoanDefaulted, notifyPrincipalPayment, notifyLoanRevived, notifyLoanUpdated, notifyPromissoryNoteEvent } from "@/lib/telegram"
 import { getDaysDiffFromColombiaToday } from "@/lib/dates"
 import { archivePromissoryNoteToTelegram } from "@/lib/promissoryArchive"
+import { generateScheduleYmds, parseYmdToUtcNoon } from "@/lib/scheduleDates"
 
 export async function getLoans(month?: number, year?: number) {
   try {
@@ -227,7 +228,8 @@ export async function createLoan(data: any) {
       disbursementDate,
       firstPaymentDate,
       biweeklyDay1,
-      biweeklyDay2
+      biweeklyDay2,
+      customDueDates
     } = data
 
     // Verificar sesión y cargar comisión de secretaría y empresa por defecto si aplica
@@ -266,45 +268,19 @@ export async function createLoan(data: any) {
       return { error: "Este cliente se encuentra en la lista negra por impago y no puede recibir nuevos préstamos." }
     }
 
-    // 1. Pre-calcular las fechas de vencimiento de las cuotas
-    const finalDisbursement = disbursementDate ? new Date(disbursementDate) : new Date(startDate)
-    const finalFirstPayment = firstPaymentDate ? new Date(firstPaymentDate) : null
-    
-    let dates: Date[] = []
-
-    if (interestType === "MONTHLY") {
-      const firstPay = finalFirstPayment || addMonths(finalDisbursement, 1)
-      for (let i = 0; i < numberOfInstallments; i++) {
-        dates.push(addMonths(firstPay, i))
-      }
-    } else if (interestType === "BIWEEKLY" && biweeklyDay1 && biweeklyDay2) {
-      const day1 = parseInt(biweeklyDay1)
-      const day2 = parseInt(biweeklyDay2)
-      let lastDate = new Date(finalDisbursement)
-      for (let i = 0; i < numberOfInstallments; i++) {
-        const nextDate = getNextBiweeklyDate(lastDate, day1, day2)
-        dates.push(nextDate)
-        lastDate = nextDate
-      }
-    } else {
-      let currentDate = finalFirstPayment || finalDisbursement
-      const hasFirstPay = !!finalFirstPayment
-      
-      for (let i = 0; i < numberOfInstallments; i++) {
-        if (i === 0 && hasFirstPay) {
-          dates.push(currentDate)
-        } else {
-          if (interestType === "WEEKLY") {
-            currentDate = addWeeks(currentDate, 1)
-          } else if (interestType === "BIWEEKLY") {
-            currentDate = addWeeks(currentDate, 2)
-          } else if (interestType === "DAILY") {
-            currentDate = addDays(currentDate, 1)
-          }
-          dates.push(currentDate)
-        }
-      }
-    }
+    // 1. Pre-calcular las fechas de vencimiento de las cuotas (sin desfases de zona horaria)
+    const rawDisbursement = disbursementDate || startDate || new Date()
+    const finalDisbursement = parseYmdToUtcNoon(typeof rawDisbursement === "string" ? rawDisbursement : rawDisbursement.toISOString())
+    const scheduleYmds = generateScheduleYmds({
+      disbursementDate: rawDisbursement,
+      firstPaymentDate: firstPaymentDate || null,
+      interestType,
+      numberOfInstallments,
+      biweeklyDay1,
+      biweeklyDay2,
+      customDueDates
+    })
+    const dates: Date[] = scheduleYmds.map(ymd => parseYmdToUtcNoon(ymd))
 
     // 2. Calculate Installments (Amortización Francesa)
     const installmentsData: any[] = []
@@ -771,14 +747,30 @@ export async function updateLoan(loanId: string, data: any) {
       companyCommissionType,
       upfrontFee,
       startDate,
+      firstPaymentDate,
+      biweeklyDay1,
+      biweeklyDay2,
+      customDueDates,
       numberOfInstallments,
       investors,
       referredByInvestorId
     } = data
 
+    // Calcular fechas del cronograma (soportando quincenal con días exactos, primera cuota y fechas personalizadas)
+    const finalStartDate = parseYmdToUtcNoon(typeof startDate === "string" ? startDate : new Date(startDate).toISOString())
+    const scheduleYmds = generateScheduleYmds({
+      disbursementDate: startDate,
+      firstPaymentDate: firstPaymentDate || null,
+      interestType,
+      numberOfInstallments,
+      biweeklyDay1,
+      biweeklyDay2,
+      customDueDates
+    })
+    const dueDates = scheduleYmds.map(ymd => parseYmdToUtcNoon(ymd))
+
     // Calcular amortización
     const installmentsData: any[] = []
-    let currentDate = new Date(startDate)
     
     let isFrench = false
     let fixedInstallmentAmount = 0
@@ -805,15 +797,7 @@ export async function updateLoan(loanId: string, data: any) {
     let outstandingPrincipal = principalAmount
 
     for (let i = 1; i <= numberOfInstallments; i++) {
-      if (interestType === "MONTHLY") {
-        currentDate = addMonths(currentDate, 1)
-      } else if (interestType === "WEEKLY") {
-        currentDate = addWeeks(currentDate, 1)
-      } else if (interestType === "BIWEEKLY") {
-        currentDate = addWeeks(currentDate, 2)
-      } else if (interestType === "DAILY") {
-        currentDate = addDays(currentDate, 1)
-      }
+      const currentDate = dueDates[i - 1]
       
       let interestPart = 0
       let principalPart = 0
@@ -838,7 +822,7 @@ export async function updateLoan(loanId: string, data: any) {
       installmentsData.push({
         loanId,
         installmentNumber: i,
-        dueDate: new Date(currentDate),
+        dueDate: currentDate,
         expectedAmount: fixedInstallmentAmount,
         principalPart: principalPart,
         interestPart: interestPart,
@@ -891,7 +875,7 @@ export async function updateLoan(loanId: string, data: any) {
           companyCommission: companyCommission || 0,
           companyCommissionType: companyCommissionType as any,
           upfrontFee: upfrontFee || 0,
-          startDate: new Date(startDate),
+          startDate: finalStartDate,
           endDate,
           numberOfInstallments,
           installmentAmount: fixedInstallmentAmount,

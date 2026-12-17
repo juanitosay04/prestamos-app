@@ -1,10 +1,11 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { createPortal } from "react-dom"
 import { Edit3, X, Calculator, Trash2, ShieldAlert } from "lucide-react"
 import { updateLoan } from "@/app/actions/loan"
 import { CurrencyInput } from "@/components/ui/CurrencyInput"
+import { toYmd, suggestFirstPaymentYmd, generateScheduleYmds } from "@/lib/scheduleDates"
 import toast from "react-hot-toast"
 
 type Investor = { id: string, name: string }
@@ -25,6 +26,8 @@ export function EditLoanButton({
     companyCommission?: number | null
     companyCommissionType?: string | null
     startDate: Date | string
+    firstPaymentDate?: Date | string | null
+    installmentDates?: (Date | string)[]
     numberOfInstallments: number
     investors?: { investorId: string, participationPercentage: number }[]
     referredByInvestorId?: string | null
@@ -44,9 +47,59 @@ export function EditLoanButton({
       : (loan.interestRate || 5).toString()
   )
   const [numberOfInstallments, setNumberOfInstallments] = useState(loan.numberOfInstallments.toString())
-  const [startDate, setStartDate] = useState(
-    new Date(loan.startDate).toISOString().split("T")[0]
+  const [startDate, setStartDate] = useState(toYmd(loan.startDate))
+  const [biweeklyDay1, setBiweeklyDay1] = useState("15")
+  const [biweeklyDay2, setBiweeklyDay2] = useState("30")
+  const [firstPaymentDate, setFirstPaymentDate] = useState(
+    loan.firstPaymentDate
+      ? toYmd(loan.firstPaymentDate)
+      : suggestFirstPaymentYmd({
+          disbursementDate: toYmd(loan.startDate),
+          interestType: loan.interestType || "MONTHLY",
+          biweeklyDay1: 15,
+          biweeklyDay2: 30,
+        })
   )
+  const [customDueDates, setCustomDueDates] = useState<string[]>(
+    loan.installmentDates && loan.installmentDates.length > 0
+      ? loan.installmentDates.map(d => toYmd(d))
+      : []
+  )
+  const [showScheduleEditor, setShowScheduleEditor] = useState(false)
+  const [datesTouched, setDatesTouched] = useState(false)
+
+  useEffect(() => {
+    if (!datesTouched || !startDate) return
+    const count = Math.max(1, parseInt(numberOfInstallments) || 1)
+    const generated = generateScheduleYmds({
+      disbursementDate: startDate,
+      firstPaymentDate: firstPaymentDate || null,
+      interestType,
+      numberOfInstallments: count,
+      biweeklyDay1,
+      biweeklyDay2,
+    })
+    setCustomDueDates(generated)
+  }, [datesTouched, startDate, firstPaymentDate, interestType, numberOfInstallments, biweeklyDay1, biweeklyDay2])
+
+  const handleScheduleParamChange = (
+    nextStart: string,
+    nextType: string,
+    nextD1: string,
+    nextD2: string,
+    keepFirstDate = false
+  ) => {
+    setDatesTouched(true)
+    if (!keepFirstDate && nextStart) {
+      const suggested = suggestFirstPaymentYmd({
+        disbursementDate: nextStart,
+        interestType: nextType,
+        biweeklyDay1: nextD1,
+        biweeklyDay2: nextD2,
+      })
+      setFirstPaymentDate(suggested)
+    }
+  }
   const [upfrontFee, setUpfrontFee] = useState(Math.round((loan.upfrontFee || 0) / 100).toString())
   const [secretaryCommission, setSecretaryCommission] = useState((loan.secretaryCommission || 0).toString())
   const [secretaryCommissionType, setSecretaryCommissionType] = useState(loan.secretaryCommissionType || "PERCENTAGE_INTEREST")
@@ -164,6 +217,10 @@ export function EditLoanButton({
       companyCommissionType,
       interestType,
       startDate,
+      firstPaymentDate,
+      biweeklyDay1,
+      biweeklyDay2,
+      customDueDates: customDueDates.length === parseInt(numberOfInstallments) ? customDueDates : undefined,
       numberOfInstallments: parseInt(numberOfInstallments),
       investors: formattedInvestors,
       referredByInvestorId: referredByInvestorId || null
@@ -277,7 +334,11 @@ export function EditLoanButton({
                   <label className="text-sm font-medium text-muted-foreground">Frecuencia</label>
                   <select 
                     value={interestType} 
-                    onChange={e => setInterestType(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value
+                      setInterestType(val)
+                      handleScheduleParamChange(startDate, val, biweeklyDay1, biweeklyDay2)
+                    }}
                     className="bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500 transition-colors"
                   >
                     <option value="MONTHLY" className="bg-background">Mensual</option>
@@ -323,7 +384,7 @@ export function EditLoanButton({
                 </div>
               </div>
 
-              {/* Sección 3: Cuotas */}
+              {/* Sección 3: Cuotas y Fechas */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
                   <label className="text-sm font-medium text-muted-foreground">Número de Cuotas *</label>
@@ -332,21 +393,147 @@ export function EditLoanButton({
                     type="number" 
                     min="1"
                     value={numberOfInstallments}
-                    onChange={e => { setNumberOfInstallments(e.target.value); setPreview(null); }}
+                    onChange={e => {
+                      setNumberOfInstallments(e.target.value)
+                      setDatesTouched(true)
+                      setPreview(null)
+                    }}
                     className="bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500 transition-colors" 
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-medium text-muted-foreground">Fecha de Inicio *</label>
+                  <label className="text-sm font-medium text-muted-foreground">Fecha de Desembolso *</label>
                   <input 
                     required 
                     type="date" 
                     value={startDate}
-                    onChange={e => setStartDate(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value
+                      setStartDate(val)
+                      handleScheduleParamChange(val, interestType, biweeklyDay1, biweeklyDay2)
+                    }}
                     className="bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500 transition-colors" 
                   />
                 </div>
               </div>
+
+              {interestType === "BIWEEKLY" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl border border-amber-500/20 bg-amber-500/5">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-xs font-bold text-amber-300">Día Quincena 1</label>
+                    <select
+                      value={biweeklyDay1}
+                      onChange={e => {
+                        const val = e.target.value
+                        setBiweeklyDay1(val)
+                        handleScheduleParamChange(startDate, interestType, val, biweeklyDay2)
+                      }}
+                      className="bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    >
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day} className="bg-background">Día {day}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-xs font-bold text-amber-300">Día Quincena 2</label>
+                    <select
+                      value={biweeklyDay2}
+                      onChange={e => {
+                        const val = e.target.value
+                        setBiweeklyDay2(val)
+                        handleScheduleParamChange(startDate, interestType, biweeklyDay1, val)
+                      }}
+                      className="bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    >
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day} className="bg-background">Día {day}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-xs font-bold text-emerald-400">Fecha 1ra Cuota *</label>
+                    <input
+                      required
+                      type="date"
+                      value={firstPaymentDate}
+                      onChange={e => {
+                        setFirstPaymentDate(e.target.value)
+                        setDatesTouched(true)
+                      }}
+                      className="bg-black/30 border border-emerald-500/30 rounded-lg px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5 p-3.5 rounded-xl border border-white/10 bg-white/5">
+                  <label className="text-xs font-bold text-amber-300">Fecha de Primera Cuota *</label>
+                  <input
+                    required
+                    type="date"
+                    value={firstPaymentDate}
+                    onChange={e => {
+                      setFirstPaymentDate(e.target.value)
+                      setDatesTouched(true)
+                    }}
+                    className="bg-black/30 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              )}
+
+              {customDueDates.length > 0 && (
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-300">
+                      📅 Fechas de Pago ({customDueDates.length} cuotas)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowScheduleEditor(!showScheduleEditor)}
+                      className="text-xs text-amber-400 hover:text-amber-300 font-semibold"
+                    >
+                      {showScheduleEditor ? "Ocultar edición" : "Editar fecha por cuota"}
+                    </button>
+                  </div>
+                  {!showScheduleEditor ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customDueDates.slice(0, 10).map((ymd, idx) => {
+                        const [y, m, d] = ymd.split("-")
+                        return (
+                          <span key={idx} className="text-[10px] font-mono bg-black/30 border border-white/10 px-2 py-1 rounded text-slate-200">
+                            <strong className="text-amber-400">#{idx + 1}:</strong> {d}/{m}/{y}
+                          </span>
+                        )
+                      })}
+                      {customDueDates.length > 10 && (
+                        <span className="text-[10px] text-muted-foreground px-1 py-1">+{customDueDates.length - 10} más</span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-44 overflow-y-auto">
+                      {customDueDates.map((ymd, idx) => (
+                        <div key={idx} className="flex items-center gap-2 bg-black/30 border border-white/10 rounded-lg px-2 py-1">
+                          <span className="text-[10px] font-mono font-bold text-amber-400">#{idx + 1}</span>
+                          <input
+                            type="date"
+                            value={ymd}
+                            onChange={(e) => {
+                              const val = e.target.value
+                              setCustomDueDates(prev => {
+                                const next = [...prev]
+                                next[idx] = val
+                                return next
+                              })
+                              if (idx === 0 && val) setFirstPaymentDate(val)
+                            }}
+                            className="flex-1 bg-transparent text-[11px] text-white font-mono focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Simulador */}
               <div className="border border-white/5 bg-white/5 p-4 rounded-xl flex flex-col gap-3">

@@ -246,6 +246,8 @@ export default async function LoanDetailsPage({ params }: { params: Promise<{ id
                           companyCommission: loan.companyCommission,
                           companyCommissionType: loan.companyCommissionType,
                           startDate: loan.startDate,
+                          firstPaymentDate: loan.installments[0]?.dueDate || null,
+                          installmentDates: loan.installments.map(i => i.dueDate),
                           numberOfInstallments: loan.numberOfInstallments,
                           investors: loan.investors,
                           referredByInvestorId: loan.referredByInvestorId

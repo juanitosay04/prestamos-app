@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { Plus, X, Calculator, Trash2, Loader2, Sparkles, ShieldAlert, Building2, User, ChevronDown, ChevronUp } from "lucide-react"
 import { createLoan } from "@/app/actions/loan"
 import { CurrencyInput } from "@/components/ui/CurrencyInput"
+import { suggestFirstPaymentYmd, generateScheduleYmds, parseYmdToUtcNoon } from "@/lib/scheduleDates"
 import toast from "react-hot-toast"
 
 type Client = { id: string, firstName: string, lastName: string, idDocument: string, isBlacklisted?: boolean }
@@ -52,77 +53,57 @@ export function NewLoanButton({
   const [numberOfInstallments, setNumberOfInstallments] = useState("1")
   
   // Fechas interactivas
-  const [disbursementDate, setDisbursementDate] = useState(new Date().toISOString().split("T")[0])
+  const [disbursementDate, setDisbursementDate] = useState(() => {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date())
+  })
   const [firstPaymentDate, setFirstPaymentDate] = useState("")
   const [biweeklyDay1, setBiweeklyDay1] = useState("15")
   const [biweeklyDay2, setBiweeklyDay2] = useState("30")
+  const [customDueDates, setCustomDueDates] = useState<string[]>([])
+  const [showScheduleEditor, setShowScheduleEditor] = useState(false)
 
-  // Funciones de fecha auxiliares
-  const addMonths = (date: Date, months: number): Date => {
-    const d = new Date(date)
-    d.setMonth(d.getMonth() + months)
-    return d
-  }
-  const addWeeks = (date: Date, weeks: number): Date => {
-    const d = new Date(date)
-    d.setDate(d.getDate() + (weeks * 7))
-    return d
-  }
-  const addDays = (date: Date, days: number): Date => {
-    const d = new Date(date)
-    d.setDate(d.getDate() + days)
-    return d
-  }
-
-  function getNextBiweeklyDate(fromDate: Date, day1: number, day2: number): Date {
-    const temp = new Date(fromDate)
-    for (let k = 1; k <= 45; k++) {
-      temp.setDate(temp.getDate() + 1)
-      const currentDay = temp.getDate()
-      
-      const lastDayOfMonth = new Date(temp.getFullYear(), temp.getMonth() + 1, 0).getDate()
-      
-      if (currentDay === day1) {
-        return new Date(temp)
-      }
-      
-      if (day2 >= 30) {
-        if (currentDay === lastDayOfMonth && lastDayOfMonth < day2) {
-          return new Date(temp)
-        } else if (currentDay === day2) {
-          return new Date(temp)
-        }
-      } else {
-        if (currentDay === day2) {
-          return new Date(temp)
-        }
-      }
-    }
-    return temp
-  }
-
-  // Autocompletar sugerencia de primera cuota según frecuencia
+  // Autocompletar sugerencia de primera cuota según frecuencia (usando días calendario exactos)
   useEffect(() => {
     if (!disbursementDate) return
-    const parts = disbursementDate.split("-")
-    const disDate = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]), 12, 0, 0)
-    
-    if (interestType === "MONTHLY") {
-      const nextMonth = addMonths(disDate, 1)
-      setFirstPaymentDate(nextMonth.toISOString().split("T")[0])
-    } else if (interestType === "WEEKLY") {
-      const nextWeek = addWeeks(disDate, 1)
-      setFirstPaymentDate(nextWeek.toISOString().split("T")[0])
-    } else if (interestType === "DAILY") {
-      const nextDay = addDays(disDate, 1)
-      setFirstPaymentDate(nextDay.toISOString().split("T")[0])
-    } else if (interestType === "BIWEEKLY") {
-      const d1 = parseInt(biweeklyDay1) || 15
-      const d2 = parseInt(biweeklyDay2) || 30
-      const nextBiweekly = getNextBiweeklyDate(disDate, d1, d2)
-      setFirstPaymentDate(nextBiweekly.toISOString().split("T")[0])
-    }
+    const suggested = suggestFirstPaymentYmd({
+      disbursementDate,
+      interestType,
+      biweeklyDay1,
+      biweeklyDay2,
+    })
+    setFirstPaymentDate(suggested)
   }, [disbursementDate, interestType, biweeklyDay1, biweeklyDay2])
+
+  // Recalcular vista previa de fechas de cuotas cuando cambian los parámetros base
+  useEffect(() => {
+    if (!disbursementDate) return
+    const count = Math.max(1, parseInt(numberOfInstallments) || 1)
+    const generated = generateScheduleYmds({
+      disbursementDate,
+      firstPaymentDate: firstPaymentDate || null,
+      interestType,
+      numberOfInstallments: count,
+      biweeklyDay1,
+      biweeklyDay2,
+    })
+    setCustomDueDates(generated)
+  }, [disbursementDate, firstPaymentDate, interestType, numberOfInstallments, biweeklyDay1, biweeklyDay2])
+
+  const handleCustomDueDateChange = (index: number, newDate: string) => {
+    setCustomDueDates((prev) => {
+      const next = [...prev]
+      next[index] = newDate
+      return next
+    })
+    if (index === 0 && newDate) {
+      setFirstPaymentDate(newDate)
+    }
+  }
 
   // Referral State
   const [hasReferral, setHasReferral] = useState(false)
@@ -339,7 +320,8 @@ export function NewLoanButton({
       disbursementDate,
       firstPaymentDate,
       biweeklyDay1,
-      biweeklyDay2
+      biweeklyDay2,
+      customDueDates: customDueDates.length === parseInt(numberOfInstallments) ? customDueDates : undefined
     }
 
     const result = await createLoan(data)
@@ -531,31 +513,74 @@ export function NewLoanButton({
 
               {/* Campos dinámicos de fechas según la frecuencia seleccionada */}
               {interestType === "BIWEEKLY" ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl border border-blue-500/20 bg-blue-500/5 animate-in fade-in duration-200">
-                  <div className="flex flex-col gap-1.5 text-left">
-                    <label className="text-xs font-bold text-blue-400">Día de Pago Quincena 1 *</label>
-                    <select
-                      value={biweeklyDay1}
-                      onChange={e => setBiweeklyDay1(e.target.value)}
-                      className="h-10 bg-black/40 border border-white/10 rounded-xl px-3.5 text-xs text-white focus:outline-none focus:border-blue-500"
-                    >
-                      {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                        <option key={day} value={day} className="bg-[#0D1320]">Día {day}</option>
+                <div className="space-y-4 p-4 rounded-2xl border border-blue-500/20 bg-blue-500/5 animate-in fade-in duration-200 text-left">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-blue-400">Configuración de Fechas Quincenales</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-muted-foreground">Atajos:</span>
+                      {[
+                        { label: "15 y 30", d1: "15", d2: "30" },
+                        { label: "5 y 20", d1: "5", d2: "20" },
+                        { label: "1 y 16", d1: "1", d2: "16" },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setBiweeklyDay1(preset.d1)
+                            setBiweeklyDay2(preset.d2)
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                            biweeklyDay1 === preset.d1 && biweeklyDay2 === preset.d2
+                              ? "bg-blue-600/30 text-blue-200 border-blue-400/50"
+                              : "bg-black/30 text-muted-foreground border-white/10 hover:text-white"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
                       ))}
-                    </select>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-1.5 text-left">
-                    <label className="text-xs font-bold text-blue-400">Día de Pago Quincena 2 *</label>
-                    <select
-                      value={biweeklyDay2}
-                      onChange={e => setBiweeklyDay2(e.target.value)}
-                      className="h-10 bg-black/40 border border-white/10 rounded-xl px-3.5 text-xs text-white focus:outline-none focus:border-blue-500"
-                    >
-                      {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                        <option key={day} value={day} className="bg-[#0D1320]">Día {day}</option>
-                      ))}
-                    </select>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-blue-300">Día Quincena 1 *</label>
+                      <select
+                        value={biweeklyDay1}
+                        onChange={e => setBiweeklyDay1(e.target.value)}
+                        className="h-10 bg-black/40 border border-white/10 rounded-xl px-3 text-xs text-white focus:outline-none focus:border-blue-500"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                          <option key={day} value={day} className="bg-[#0D1320]">Día {day}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-blue-300">Día Quincena 2 *</label>
+                      <select
+                        value={biweeklyDay2}
+                        onChange={e => setBiweeklyDay2(e.target.value)}
+                        className="h-10 bg-black/40 border border-white/10 rounded-xl px-3 text-xs text-white focus:outline-none focus:border-blue-500"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                          <option key={day} value={day} className="bg-[#0D1320]">Día {day}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-emerald-400">Fecha de Primera Cuota *</label>
+                      <input
+                        required
+                        type="date"
+                        value={firstPaymentDate}
+                        onChange={e => setFirstPaymentDate(e.target.value)}
+                        className="h-10 bg-black/40 border border-emerald-500/30 rounded-xl px-3 text-xs text-white font-mono focus:outline-none focus:border-emerald-400 transition-colors"
+                      />
+                    </div>
                   </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Puedes elegir libremente cuándo se paga la <strong>Primera Cuota</strong> (por ejemplo: desembolso 7 de dic y primera cuota el 15 de dic). Las cuotas siguientes seguirán automáticamente los días {biweeklyDay1} y {biweeklyDay2}.
+                  </p>
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5 p-4 rounded-2xl border border-blue-500/15 bg-blue-500/5 animate-in fade-in duration-200 text-left">
@@ -570,6 +595,61 @@ export function NewLoanButton({
                   <span className="text-[10px] text-muted-foreground">
                     Sugerido automáticamente: 1 {interestType === "MONTHLY" ? "mes" : interestType === "WEEKLY" ? "semana" : "día"} después del desembolso. Puedes ajustarlo libremente.
                   </span>
+                </div>
+              )}
+
+              {/* Vista previa y ajuste manual de las fechas de todas las cuotas */}
+              {customDueDates.length > 0 && (
+                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5 space-y-2.5 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-300">
+                      📅 Cronograma de Fechas de Pago ({customDueDates.length} {customDueDates.length === 1 ? "cuota" : "cuotas"})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowScheduleEditor(!showScheduleEditor)}
+                      className="text-[11px] text-blue-400 hover:text-blue-300 font-semibold transition-colors"
+                    >
+                      {showScheduleEditor ? "Ocultar edición individual" : "Ajustar fecha por cuota"}
+                    </button>
+                  </div>
+
+                  {!showScheduleEditor ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customDueDates.slice(0, 12).map((ymd, idx) => {
+                        const [y, m, d] = ymd.split("-")
+                        return (
+                          <span
+                            key={idx}
+                            className="text-[10px] font-mono bg-black/30 border border-white/10 text-slate-200 px-2 py-1 rounded-lg"
+                          >
+                            <strong className="text-blue-400">#{idx + 1}:</strong> {d}/{m}/{y}
+                          </span>
+                        )
+                      })}
+                      {customDueDates.length > 12 && (
+                        <span className="text-[10px] font-mono text-muted-foreground px-2 py-1">
+                          +{customDueDates.length - 12} más...
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                      {customDueDates.map((ymd, idx) => (
+                        <div key={idx} className="flex items-center gap-2 bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5">
+                          <span className="text-[10px] font-mono font-bold text-blue-400 whitespace-nowrap">
+                            Cta #{idx + 1}
+                          </span>
+                          <input
+                            type="date"
+                            value={ymd}
+                            onChange={(e) => handleCustomDueDateChange(idx, e.target.value)}
+                            className="flex-1 bg-transparent text-[11px] text-white font-mono focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -708,57 +788,17 @@ export function NewLoanButton({
                         Calendario Estimado de Cuotas
                       </span>
                       <div className="grid grid-cols-2 gap-2 text-[10px] max-h-24 overflow-y-auto pr-1">
-                        {(() => {
-                          const datesList: Date[] = []
-                          const installments = parseInt(numberOfInstallments) || 0
-                          if (installments >= 1 && disbursementDate) {
-                            const parts = disbursementDate.split("-")
-                            const disDate = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]), 12, 0, 0)
-
-                            if (interestType === "MONTHLY" && firstPaymentDate) {
-                              const fParts = firstPaymentDate.split("-")
-                              const firstPay = new Date(parseInt(fParts[0]), parseInt(fParts[1]) - 1, parseInt(fParts[2]), 12, 0, 0)
-                              for (let i = 0; i < installments; i++) {
-                                datesList.push(addMonths(firstPay, i))
-                              }
-                            } else if (interestType === "BIWEEKLY" && biweeklyDay1 && biweeklyDay2) {
-                              const day1 = parseInt(biweeklyDay1)
-                              const day2 = parseInt(biweeklyDay2)
-                              let lastDate = disDate
-                              for (let i = 0; i < installments; i++) {
-                                const nextDate = getNextBiweeklyDate(lastDate, day1, day2)
-                                datesList.push(nextDate)
-                                lastDate = nextDate
-                              }
-                            } else {
-                              const fParts = firstPaymentDate ? firstPaymentDate.split("-") : null
-                              let currentDate = fParts ? new Date(parseInt(fParts[0]), parseInt(fParts[1]) - 1, parseInt(fParts[2]), 12, 0, 0) : disDate
-                              const hasFirstPay = !!firstPaymentDate
-                              for (let i = 0; i < installments; i++) {
-                                if (i === 0 && hasFirstPay) {
-                                  datesList.push(new Date(currentDate))
-                                } else {
-                                  if (interestType === "WEEKLY") {
-                                    currentDate = addWeeks(currentDate, 1)
-                                  } else if (interestType === "BIWEEKLY") {
-                                    currentDate = addWeeks(currentDate, 2)
-                                  } else if (interestType === "DAILY") {
-                                    currentDate = addDays(currentDate, 1)
-                                  }
-                                  datesList.push(new Date(currentDate))
-                                }
-                              }
-                            }
-                          }
-                          return datesList.map((d, idx) => (
+                        {customDueDates.map((ymd, idx) => {
+                          const d = parseYmdToUtcNoon(ymd)
+                          return (
                             <div key={idx} className="flex justify-between items-center bg-white/[0.03] p-1.5 rounded border border-white/[0.04] font-mono">
                               <span className="text-muted-foreground">Cuota #{idx + 1}:</span>
                               <span className="text-white font-semibold">
-                                {d.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" })}
+                                {d.toLocaleDateString("es-CO", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}
                               </span>
                             </div>
-                          ))
-                        })()}
+                          )
+                        })}
                       </div>
                     </div>
                   </div>
