@@ -50,7 +50,7 @@ export async function buildRodolfoDatabaseContext(): Promise<string> {
     day: "2-digit",
   }).format(now) // "YYYY-MM-DD"
 
-  const [clients, loans, investors, recentPayments, recentExpenses] = await Promise.all([
+  const [clients, loans, investors, recentPayments, recentExpenses, openTickets] = await Promise.all([
     prisma.client.findMany({
       where: { deletedAt: null },
       orderBy: { firstName: "asc" },
@@ -93,6 +93,15 @@ export async function buildRodolfoDatabaseContext(): Promise<string> {
       where: { deletedAt: null },
       orderBy: { date: "desc" },
       take: 15,
+    }),
+    prisma.supportTicket.findMany({
+      where: { status: { in: ["OPEN", "IN_PROGRESS"] } },
+      include: {
+        createdBy: { select: { name: true, role: true } },
+        loan: { include: { client: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
     }),
   ])
 
@@ -253,6 +262,9 @@ ${clientsQuickList.join("\n")}
 
 10. ÚLTIMOS GASTOS REGISTRADOS:
 ${recentExpenses.map((e) => `- ${fmtDate(e.date)}: ${e.description} por ${fmt(e.amount)} (${e.category})`).join("\n") || "Sin gastos recientes."}
+
+11. TICKETS DE SOPORTE / PERCANCES ABIERTOS O EN REVISIÓN (${openTickets.length}):
+${openTickets.map((t) => `- TK-${String(t.ticketNumber).padStart(4, "0")} [${t.status} | Prioridad: ${t.priority} | Cat: ${t.category}] "${t.title}" por ${t.createdBy.name} (${t.createdBy.role}) el ${fmtDate(t.createdAt)}${t.loan ? ` (Préstamo de ${t.loan.client.firstName} ${t.loan.client.lastName})` : ""}: ${t.description.slice(0, 180)}`).join("\n") || "No hay tickets pendientes actualmente."}
 `.trim()
 }
 
@@ -290,8 +302,8 @@ export function isTextAddressedToRodolfo(text: string): {
   const trimmed = text.trim()
   if (!trimmed) return { addressed: false, cleanedQuery: "" }
 
-  // Soportar comandos de Telegram como /resumen, /mora, /hoy, /rodolfo, /ayuda, /start
-  if (/^\/(rodolfo|resumen|mora|hoy|pagos|inversionistas|clientes|ayuda|start)(@\w+)?\b/i.test(trimmed)) {
+  // Soportar comandos de Telegram como /resumen, /mora, /hoy, /tickets, /rodolfo, /ayuda, /start
+  if (/^\/(rodolfo|resumen|mora|hoy|pagos|inversionistas|clientes|tickets|ayuda|start)(@\w+)?\b/i.test(trimmed)) {
     const cmdMatch = trimmed.match(/^\/(\w+)(?:@\w+)?\s*(.*)$/i)
     const cmd = cmdMatch?.[1]?.toLowerCase() || ""
     const rest = cmdMatch?.[2]?.trim() || ""
@@ -301,6 +313,7 @@ export function isTextAddressedToRodolfo(text: string): {
     if (cmd === "resumen") return { addressed: true, cleanedQuery: rest || "Dame un resumen ejecutivo completo de la cartera hoy, cobros de hoy y moras." }
     if (cmd === "pagos") return { addressed: true, cleanedQuery: rest || "¿Cuáles fueron los últimos pagos recibidos y los últimos préstamos que se pagaron?" }
     if (cmd === "inversionistas") return { addressed: true, cleanedQuery: rest || "Dame el resumen de los inversionistas, su capital activo y sus llaves de transferencia." }
+    if (cmd === "tickets") return { addressed: true, cleanedQuery: rest || "¿Qué tickets de soporte o percances están abiertos o en revisión actualmente?" }
     if (cmd === "ayuda" || cmd === "start") {
       return {
         addressed: true,

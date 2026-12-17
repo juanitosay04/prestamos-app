@@ -20,7 +20,9 @@ model User {
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
   
-  auditLogs     AuditLog[]
+  auditLogs      AuditLog[]
+  createdTickets SupportTicket[] @relation("CreatedTickets")
+  ticketComments TicketComment[]
 }
 
 model Client {
@@ -85,6 +87,8 @@ model Loan {
   promissoryNoteUrl        String?   @db.Text // Documento firmado (PDF o imagen en base64)
   promissoryNoteName       String?   // Nombre original del archivo subido
   promissoryNoteUploadedAt DateTime? // Fecha y hora de custodia digital
+
+  tickets                  SupportTicket[]
 
   @@index([clientId])
   @@index([status])
@@ -202,4 +206,45 @@ model Setting {
   key              String    @id
   value            String
   updatedAt        DateTime  @updatedAt
+}
+
+model SupportTicket {
+  id               String          @id @default(cuid())
+  ticketNumber     Int             @default(autoincrement())
+  title            String
+  description      String          @db.Text
+  category         String          @default("OTHER") // BUG, PAYMENT, PDF, SUGGESTION, COMPLAINT, OTHER
+  priority         String          @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  status           String          @default("OPEN") // DRAFT, OPEN, IN_PROGRESS, RESOLVED, CLOSED
+
+  loanId           String?
+  loan             Loan?           @relation(fields: [loanId], references: [id], onDelete: SetNull)
+
+  createdById      String
+  createdBy        User            @relation("CreatedTickets", fields: [createdById], references: [id])
+
+  attachmentsJson  String?         @db.Text // JSON array of { name: string, dataUrl: string }
+  resolvedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  comments         TicketComment[]
+
+  @@index([status])
+  @@index([createdById])
+  @@index([createdAt])
+}
+
+model TicketComment {
+  id               String        @id @default(cuid())
+  ticketId         String
+  ticket           SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId         String
+  author           User          @relation(fields: [authorId], references: [id])
+  message          String        @db.Text
+  attachmentData   String?       @db.Text
+  attachmentName   String?
+  createdAt        DateTime      @default(now())
+
+  @@index([ticketId])
 }

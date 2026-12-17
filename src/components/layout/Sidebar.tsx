@@ -15,7 +15,8 @@ import {
   X,
   FileBarChart,
   ShieldCheck,
-  ChevronRight
+  ChevronRight,
+  LifeBuoy
 } from "lucide-react"
 import { logout } from "@/app/actions/auth"
 
@@ -26,9 +27,10 @@ const navigation = [
   { name: "Inversionistas", href: "/inversionistas", icon: Wallet },
   { name: "Gastos", href: "/gastos", icon: Receipt },
   { name: "Informes", href: "/informes", icon: FileBarChart },
+  { name: "Tickets", href: "/tickets", icon: LifeBuoy },
 ]
 
-export function Sidebar({ role }: { role?: string }) {
+export function Sidebar({ role, openTicketsCount = 0 }: { role?: string; openTicketsCount?: number }) {
   const pathname = usePathname()
   const [isOpen, setIsOpen] = useState(false)
 
@@ -127,9 +129,16 @@ export function Sidebar({ role }: { role?: string }) {
                     <span>{item.name}</span>
                   </div>
 
-                  {isActive && (
-                    <ChevronRight className="h-3.5 w-3.5 text-blue-400 opacity-80" />
-                  )}
+                  <div className="flex items-center gap-2">
+                    {item.href === "/tickets" && role === "ADMIN" && openTicketsCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                        {openTicketsCount > 99 ? "99+" : openTicketsCount}
+                      </span>
+                    )}
+                    {isActive && (
+                      <ChevronRight className="h-3.5 w-3.5 text-blue-400 opacity-80" />
+                    )}
+                  </div>
                 </Link>
               )
             })}

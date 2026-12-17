@@ -124,15 +124,42 @@ export async function getNotifications() {
     if (session && session.role === "ADMIN") {
       const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
 
-      const auditLogs = await prisma.auditLog.findMany({
-        where: {
-          action: { in: ["CREATE_LOAN", "CREATE_CLIENT"] },
-          userId: { not: session.userId },
-          createdAt: { gte: yesterday }
-        },
-        include: { user: true },
-        orderBy: { createdAt: "desc" }
-      })
+      const [auditLogs, openTickets] = await Promise.all([
+        prisma.auditLog.findMany({
+          where: {
+            action: { in: ["CREATE_LOAN", "CREATE_CLIENT"] },
+            userId: { not: session.userId },
+            createdAt: { gte: yesterday }
+          },
+          include: { user: true },
+          orderBy: { createdAt: "desc" }
+        }),
+        prisma.supportTicket.findMany({
+          where: {
+            status: "OPEN"
+          },
+          include: {
+            createdBy: { select: { name: true, role: true } }
+          },
+          orderBy: { createdAt: "desc" },
+          take: 15
+        })
+      ])
+
+      const ticketAlerts = openTickets.map(ticket => ({
+        id: `ticket_${ticket.id}`,
+        loanId: "",
+        href: `/tickets?id=${ticket.id}`,
+        clientName: `Ticket TK-${String(ticket.ticketNumber).padStart(4, "0")} • ${ticket.createdBy.name}`,
+        installmentNumber: 0,
+        expectedAmount: 0,
+        dueDate: ticket.createdAt,
+        type: "TICKET_ALERT",
+        daysLate: 0,
+        daysUpcoming: 0,
+        isSystem: true,
+        message: ticket.title
+      }))
 
       const systemAlerts = auditLogs.map(log => ({
         id: log.id,
@@ -148,7 +175,7 @@ export async function getNotifications() {
         message: log.action === "CREATE_CLIENT" ? "Nuevo Cliente Registrado" : "Nuevo Préstamo Creado"
       }))
 
-      return [...systemAlerts, ...notifications]
+      return [...ticketAlerts, ...systemAlerts, ...notifications]
     }
 
     return notifications

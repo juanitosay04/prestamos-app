@@ -632,3 +632,125 @@ export async function notifyPromissoryNoteEvent(data: {
   return sendTelegramMessage(message)
 }
 
+function escapeTelegramHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+}
+
+const ticketCategoryLabels: Record<string, string> = {
+  BUG: "🐛 Error en la página",
+  PAYMENT: "💰 Problema con pago / cuota / mora",
+  PDF: "🧾 Desglose o PDF",
+  SUGGESTION: "💡 Sugerencia o mejora",
+  COMPLAINT: "⚠️ Molestia / Queja",
+  OTHER: "📌 Otro",
+}
+
+const ticketPriorityLabels: Record<string, string> = {
+  LOW: "🟢 Baja",
+  MEDIUM: "🟡 Media",
+  HIGH: "🟠 Alta",
+  URGENT: "🔴 URGENTE",
+}
+
+const ticketStatusLabels: Record<string, string> = {
+  DRAFT: "📝 Borrador",
+  OPEN: "🔴 Abierto",
+  IN_PROGRESS: "🟡 En Revisión",
+  RESOLVED: "🟢 Resuelto",
+  CLOSED: "⚫ Cerrado",
+}
+
+/**
+ * 🎫 Notificación de Nuevo Ticket de Soporte / Percance
+ */
+export async function notifyTicketCreated(data: {
+  ticketCode: string
+  title: string
+  description: string
+  category: string
+  priority: string
+  createdByName: string
+  createdByRole: string
+  loanRef?: string | null
+  clientName?: string | null
+  attachmentsCount?: number
+  firstAttachment?: { name: string; dataUrl: string } | null
+}) {
+  const roleLabel = data.createdByRole === "ADMIN" ? "👑 Admin/Socio" : "💼 Secretaría"
+  const catLabel = ticketCategoryLabels[data.category] || data.category
+  const prioLabel = ticketPriorityLabels[data.priority] || data.priority
+  const cleanDesc =
+    data.description.length > 600
+      ? data.description.slice(0, 600) + "..."
+      : data.description
+
+  const message =
+    `🎫 <b>NUEVO TICKET DE SOPORTE • ${escapeTelegramHtml(data.ticketCode)}</b>\n` +
+    `────────────────────\n` +
+    `📌 <b>Asunto:</b> ${escapeTelegramHtml(data.title)}\n` +
+    `🏷️ <b>Categoría:</b> ${catLabel}\n` +
+    `🚦 <b>Prioridad:</b> ${prioLabel}\n` +
+    `👤 <b>Reportado por:</b> ${escapeTelegramHtml(data.createdByName)} (${roleLabel})\n` +
+    (data.loanRef
+      ? `🔗 <b>Préstamo:</b> <code>#${escapeTelegramHtml(data.loanRef)}</code>${data.clientName ? ` (${escapeTelegramHtml(data.clientName)})` : ""}\n`
+      : "") +
+    (data.attachmentsCount && data.attachmentsCount > 0
+      ? `🖼️ <b>Capturas adjuntas:</b> ${data.attachmentsCount} imagen(es)\n`
+      : "") +
+    `\n📝 <b>Detalle:</b>\n<i>${escapeTelegramHtml(cleanDesc)}</i>\n\n` +
+    `⏱️ <i>${nowCol()}</i>` +
+    RODOLFO_FOOTER
+
+  const sent = await sendTelegramMessage(message)
+
+  // Si trae captura adjunta, enviamos la primera imagen al grupo para vista rápida
+  if (data.firstAttachment?.dataUrl) {
+    try {
+      const match = data.firstAttachment.dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+      if (match) {
+        const mimeType = match[1]
+        const buffer = Buffer.from(match[2], "base64")
+        if (buffer.length > 0 && buffer.length <= 10 * 1024 * 1024) {
+          await sendTelegramDocument({
+            buffer,
+            fileName: data.firstAttachment.name || `captura_${data.ticketCode}.png`,
+            mimeType,
+            captionHtml: `🖼️ Captura adjunta del ticket <b>${escapeTelegramHtml(data.ticketCode)}</b>: ${escapeTelegramHtml(data.title)}`,
+          })
+        }
+      }
+    } catch (err) {
+      console.error("Error sending ticket screenshot to Telegram:", err)
+    }
+  }
+
+  return sent
+}
+
+/**
+ * 🔄 Notificación de Cambio de Estado o Respuesta en Ticket
+ */
+export async function notifyTicketUpdated(data: {
+  ticketCode: string
+  title: string
+  status: string
+  performedBy: string
+  comment?: string
+}) {
+  const statusLabel = ticketStatusLabels[data.status] || data.status
+  const message =
+    `🎫 <b>ACTUALIZACIÓN DE TICKET • ${escapeTelegramHtml(data.ticketCode)}</b>\n` +
+    `────────────────────\n` +
+    `📌 <b>Asunto:</b> ${escapeTelegramHtml(data.title)}\n` +
+    `📊 <b>Nuevo Estado:</b> ${statusLabel}\n` +
+    `✍️ <b>Actualizado por:</b> ${escapeTelegramHtml(data.performedBy)}\n` +
+    (data.comment ? `\n💬 <b>Nota:</b> <i>${escapeTelegramHtml(data.comment.slice(0, 400))}</i>\n` : "") +
+    `⏱️ <i>${nowCol()}</i>` +
+    RODOLFO_FOOTER
+
+  return sendTelegramMessage(message)
+}
+

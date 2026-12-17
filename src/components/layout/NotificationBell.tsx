@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
-import { Bell, AlertCircle, CalendarClock, CalendarX, ArrowRight, X } from "lucide-react"
+import { Bell, AlertCircle, CalendarClock, CalendarX, ArrowRight, X, LifeBuoy } from "lucide-react"
 import { getNotifications } from "@/app/actions/notification"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
@@ -9,11 +9,12 @@ import Link from "next/link"
 type NotificationType = {
   id: string
   loanId: string
+  href?: string
   clientName: string
   installmentNumber: number
   expectedAmount: number
   dueDate: Date
-  type: string // "OVERDUE", "TODAY", "UPCOMING", "SYSTEM_ALERT"
+  type: string // "OVERDUE", "TODAY", "UPCOMING", "SYSTEM_ALERT", "TICKET_ALERT"
   daysLate: number
   daysUpcoming: number
   isSystem?: boolean
@@ -139,7 +140,7 @@ export function NotificationBell() {
                     className="border-b border-white/5 hover:bg-white/5 transition-colors flex gap-3 group relative pr-9"
                   >
                     <Link 
-                      href={n.loanId ? `/prestamos/${n.loanId}` : "#"}
+                      href={n.href || (n.loanId ? `/prestamos/${n.loanId}` : "#")}
                       onClick={() => setIsOpen(false)}
                       className="p-4 flex-1 flex gap-3"
                     >
@@ -148,6 +149,7 @@ export function NotificationBell() {
                         {n.type === "TODAY" && <CalendarX className="h-5 w-5 text-amber-400" />}
                         {n.type === "UPCOMING" && <CalendarClock className="h-5 w-5 text-primary" />}
                         {n.type === "SYSTEM_ALERT" && <Bell className="h-5 w-5 text-blue-400" />}
+                        {n.type === "TICKET_ALERT" && <LifeBuoy className="h-5 w-5 text-indigo-400" />}
                       </div>
                       <div className="flex-1">
                         <p className="text-sm font-medium text-white group-hover:text-primary transition-colors">
@@ -156,8 +158,10 @@ export function NotificationBell() {
                         {n.isSystem ? (
                           <>
                             <p className="text-xs text-muted-foreground mt-0.5">{n.message}</p>
-                            <p className="text-xs font-semibold mt-1.5 text-blue-400">
-                              Hace poco
+                            <p className={`text-xs font-semibold mt-1.5 ${
+                              n.type === "TICKET_ALERT" ? "text-indigo-400" : "text-blue-400"
+                            }`}>
+                              {n.type === "TICKET_ALERT" ? "Ticket abierto pendiente" : "Hace poco"}
                             </p>
                           </>
                         ) : (
